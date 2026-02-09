@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 import '../models/product.dart' as product_model;
 import '../models/category.dart' as category_model;
+import '../models/import_item.dart';
+import 'dart:convert';
 import '../services/database_service.dart';
 
 class ShoppingListProvider with ChangeNotifier {
@@ -23,6 +25,10 @@ class ShoppingListProvider with ChangeNotifier {
   double get budget => _budget;
   double get availableBudget => _budget - _totalPrice;
   bool get isInitialized => _isInitialized;
+
+  int get totalItemsCount =>
+      _products.where((p) => p.desiredQuantity > 0 || p.isChecked).length;
+  int get checkedItemsCount => _products.where((p) => p.isChecked).length;
 
   // Search logic
   List<product_model.Product> _searchResults = [];
@@ -119,7 +125,10 @@ class ShoppingListProvider with ChangeNotifier {
     return await _dbService.searchProducts(query); // Master catalog search
   }
 
-  Future<void> addProduct(product_model.Product product) async {
+  Future<void> addProduct(
+    product_model.Product product, {
+    int? quantity,
+  }) async {
     product_model.Product catalogProduct = product;
 
     // 1. Ensure product is in master catalog
@@ -138,27 +147,26 @@ class ShoppingListProvider with ChangeNotifier {
         // FORCE reload catalog immediately so it's available for next search
         await _loadCatalog();
       }
-    } else {
-      // If ID exists but name was modified, we should ideally check if it matches another catalog item
-      // but for now let's assume if it has an ID, it's a catalog selection.
     }
 
     // 2. Add to active shopping list (shoppingListBD)
-    // If already in list, increment quantity
     final existingInList = _products
         .where((p) => p.id == catalogProduct.id)
         .toList();
 
     product_model.Product productToAdd;
     if (existingInList.isNotEmpty) {
+      final additionalQty =
+          quantity ??
+          (product.desiredQuantity > 0 ? product.desiredQuantity : 1);
       productToAdd = existingInList.first.copyWith(
-        desiredQuantity: existingInList.first.desiredQuantity + 1,
+        desiredQuantity: existingInList.first.desiredQuantity + additionalQty,
       );
     } else {
       productToAdd = catalogProduct.copyWith(
-        desiredQuantity: catalogProduct.desiredQuantity == 0
-            ? 1
-            : catalogProduct.desiredQuantity,
+        desiredQuantity:
+            quantity ??
+            (product.desiredQuantity == 0 ? 1 : product.desiredQuantity),
       );
     }
 
@@ -211,13 +219,28 @@ class ShoppingListProvider with ChangeNotifier {
         // Update existing instead?
         final toUpdate = product.copyWith(id: existing.first.id);
         await _dbService.updateProduct(toUpdate);
+
+        // Also update in shopping list if it exists there
+        final existsInList = _products.any((p) => p.id == existing.first.id);
+        if (existsInList) {
+          await _dbService.updateShoppingListProduct(toUpdate);
+        }
       } else {
         await _dbService.insertProduct(product);
       }
     } else {
+      // Update existing product in catalog
       await _dbService.updateProduct(product);
+
+      // Also update in shopping list if it exists there
+      final existsInList = _products.any((p) => p.id == product.id);
+      if (existsInList) {
+        await _dbService.updateShoppingListProduct(product);
+      }
     }
+
     await _loadCatalog();
+    await _loadProducts(); // Refresh shopping list to reflect changes
   }
 
   Future<int> saveToCatalogAndGetId(product_model.Product product) async {
@@ -251,8 +274,210 @@ class ShoppingListProvider with ChangeNotifier {
     notifyListeners();
   }
 
+  // QR Code Export
+  String exportListToJson() {
+    final List<Map<String, dynamic>> data = [];
+
+    // Header
+    data.add({
+      'appName': 'Lista de Compras',
+      'key': '13012026',
+      // 'createdAt': DateTime.now().toIso8601String(),
+    });
+
+    // Products (only items in the list with quantity > 0 or checked)
+    for (var prod in _products) {
+      if (prod.desiredQuantity > 0 || prod.isChecked) {
+        // Buscar o nome da categoria se o produto tiver uma
+        String? categoryName;
+        if (prod.categoryId != null) {
+          final category = _categories.firstWhere(
+            (cat) => cat.id == prod.categoryId,
+            orElse: () =>
+                category_model.Category(id: '', name: '', colorValue: 0),
+          );
+          if (category.id.isNotEmpty) {
+            categoryName = category.name;
+          }
+        }
+
+        // Essential fields only
+        final prodMap = <String, dynamic>{
+          'name': prod.name,
+          'desiredQuantity': prod.desiredQuantity,
+          'category': categoryName, // Nome da categoria ou null
+        };
+
+        data.add(prodMap);
+        print(
+          'Exporting product to QR: ${prod.name} (Category: $categoryName)',
+        );
+      }
+    }
+
+    final jsonStr = jsonEncode(data);
+    print('Generated QR JSON (${jsonStr.length} chars): $jsonStr');
+    return jsonStr;
+  }
+
+  // QR Code Import
+  Future<void> importListFromJson(
+    String jsonString, {
+    bool replaceCurrentList = false,
+  }) async {
+    print("Receiving JSON for import: $jsonString");
+    try {
+      final List<dynamic> data = jsonDecode(jsonString);
+      print("Decoded JSON data: $data");
+
+      if (data.isEmpty) throw Exception('Invalid JSON');
+      final header = data.first as Map<String, dynamic>;
+
+      if (header['appName'] != 'Lista de Compras' ||
+          header['key'] != '13012026') {
+        throw Exception('QR Code inválido ou incompatível.');
+      }
+
+      if (replaceCurrentList) {
+        await clearList();
+      }
+
+      // Process Products
+      for (var item in data.skip(1)) {
+        // Novo formato: não tem 'type', apenas verifica se tem 'name' e 'desiredQuantity'
+        if (item['name'] != null && item['desiredQuantity'] != null) {
+          // Buscar categoria pelo nome se fornecido
+          String? categoryId;
+          if (item['category'] != null && item['category'] is String) {
+            final categoryName = item['category'] as String;
+            final matchingCategory = _categories.where(
+              (cat) => _normalizeName(cat.name) == _normalizeName(categoryName),
+            );
+
+            if (matchingCategory.isNotEmpty) {
+              categoryId = matchingCategory.first.id;
+            } else {
+              // Categoria não existe, criar uma nova com cor padrão
+              final newCatId = _uuid.v4();
+              final newCategory = category_model.Category(
+                id: newCatId,
+                name: categoryName,
+                colorValue: 0xFF9E9E9E, // Cor cinza padrão
+              );
+              await _dbService.saveCategory(newCategory);
+              await _loadCategories();
+              categoryId = newCatId;
+            }
+          }
+
+          // Create product model
+          final product = product_model.Product(
+            name: item['name'],
+            unitPrice: (item['unitPrice'] as num?)?.toDouble() ?? 0.0,
+            desiredQuantity: item['desiredQuantity'] as int,
+            purchasedQuantity: (item['purchasedQuantity'] as int?) ?? 0,
+            isChecked: (item['isChecked'] as bool?) ?? false,
+            categoryId: categoryId,
+          );
+
+          print(
+            "Importing product: ${product.name} (Category: ${item['category'] ?? 'null'})",
+          );
+
+          // Add to list (logic inside addProduct handles catalog checking)
+          await addProduct(product);
+        }
+      }
+
+      await _loadCatalog();
+      await _loadProducts(); // Refresh UI
+    } catch (e) {
+      print("Error importing JSON: $e");
+      rethrow;
+    }
+  }
+
   Future<void> clearList() async {
     await _dbService.clearShoppingList();
     await _loadProducts();
+  }
+
+  // Optimized import methods as per refactoring plan
+  Future<void> importItems(List<ImportedItem> items) async {
+    for (final item in items) {
+      // 1. Find or create category
+      String? categoryId;
+      if (item.category != null) {
+        final matchingCategory = _categories.where(
+          (cat) => _normalizeName(cat.name) == _normalizeName(item.category!),
+        );
+
+        if (matchingCategory.isNotEmpty) {
+          categoryId = matchingCategory.first.id;
+        } else {
+          final newCatId = _uuid.v4();
+          final newCategory = category_model.Category(
+            id: newCatId,
+            name: item.category!,
+            colorValue: 0xFF9E9E9E,
+          );
+          await _dbService.saveCategory(newCategory);
+          await _loadCategories();
+          categoryId = newCatId;
+        }
+      }
+
+      // 2. Look for existing product in catalog to reuse ID
+      final nameNorm = _normalizeName(item.name);
+      final catalogMatch = _catalogProducts.where(
+        (p) => _normalizeName(p.name) == nameNorm,
+      );
+
+      product_model.Product product;
+      if (catalogMatch.isNotEmpty) {
+        product = catalogMatch.first;
+      } else {
+        product = product_model.Product(
+          name: item.name,
+          unitPrice: 0.0,
+          categoryId: categoryId,
+        );
+      }
+
+      // addProduct handles both catalog insertion (if new) and accumulation in active list
+      await addProduct(product, quantity: item.quantity);
+    }
+    await _loadProducts();
+  }
+
+  Future<void> syncMasterProducts(List<ImportedItem> items) async {
+    for (final item in items) {
+      final nameNorm = _normalizeName(item.name);
+      final exists = _catalogProducts.any(
+        (p) => _normalizeName(p.name) == nameNorm,
+      );
+
+      if (!exists) {
+        // Find or create category for master as well
+        String? categoryId;
+        if (item.category != null) {
+          final matchingCategory = _categories.where(
+            (cat) => _normalizeName(cat.name) == _normalizeName(item.category!),
+          );
+          if (matchingCategory.isNotEmpty) {
+            categoryId = matchingCategory.first.id;
+          }
+        }
+
+        final newProd = product_model.Product(
+          name: item.name,
+          unitPrice: 0.0,
+          categoryId: categoryId,
+          // Other fields default to 0
+        );
+        await _dbService.insertProduct(newProd);
+      }
+    }
+    await _loadCatalog();
   }
 }

@@ -1,38 +1,114 @@
 import 'package:flutter/material.dart';
+import '../widgets/custom_header.dart';
 import 'package:provider/provider.dart';
-import 'package:intl/intl.dart';
 import '../providers/shopping_list_provider.dart';
+import '../providers/qr_code_provider.dart';
 import '../widgets/product_card.dart';
 import '../widgets/search_bar_widget.dart';
+import '../widgets/budget_card.dart';
 import '../models/product.dart';
 import '../models/category.dart' as category_model;
-import '../widgets/main_drawer.dart';
 
-class HomeScreen extends StatelessWidget {
+import 'share_hub_screen.dart';
+import 'package:app_links/app_links.dart';
+import '../utils/import_helper.dart';
+import '../providers/toast_provider.dart';
+import '../utils/app_constants.dart';
+
+class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    final currencyFormat = NumberFormat.currency(
-      locale: 'pt_BR',
-      symbol: 'R\$',
-    );
+  State<HomeScreen> createState() => _HomeScreenState();
+}
 
+class _HomeScreenState extends State<HomeScreen> {
+  late AppLinks _appLinks;
+  @override
+  void initState() {
+    super.initState();
+    _initDeepLinkListener();
+    // Listen to QR scan results
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final qrProvider = Provider.of<QrCodeProvider>(context, listen: false);
+      qrProvider.addListener(_handleQrScan);
+    });
+  }
+
+  void _initDeepLinkListener() {
+    _appLinks = AppLinks();
+
+    // Handle initial link if app was closed
+    _appLinks.getInitialLink().then((uri) {
+      if (uri != null) _handleIncomingData(uri);
+    });
+
+    // Handle incoming links while app is running
+    _appLinks.uriLinkStream.listen((uri) {
+      _handleIncomingData(uri);
+    });
+  }
+
+  void _handleIncomingData(Uri uri) {
+    debugPrint('Handling incoming deep link: $uri');
+    final data = uri.toString();
+
+    // Ignore localhost root or empty links that don't contain data
+    if (data.contains('localhost') && !data.contains('data=')) return;
+
+    if (ImportHelper.isValidImportData(data)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _navigateToShareHubWithData(data);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    try {
+      final qrProvider = Provider.of<QrCodeProvider>(context, listen: false);
+      qrProvider.removeListener(_handleQrScan);
+    } catch (_) {}
+    super.dispose();
+  }
+
+  void _handleQrScan() async {
+    final qrProvider = Provider.of<QrCodeProvider>(context, listen: false);
+    final data = qrProvider.scannedData;
+
+    if (data != null) {
+      // Clear data immediately
+      qrProvider.clearScannedData();
+
+      if (ImportHelper.isValidImportData(data)) {
+        _navigateToShareHubWithData(data);
+      } else {
+        context.read<ToastProvider>().error(
+          'QR Code inválido ou não reconhecido',
+        );
+      }
+    }
+  }
+
+  void _navigateToShareHubWithData(String data) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => ShareHubScreen(initialData: data)),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFF5F5F7),
-      drawer: const MainDrawer(),
-      appBar: AppBar(
-        title: const Text(
-          'Minha Lista',
-          style: TextStyle(fontWeight: FontWeight.bold),
-        ),
-        backgroundColor: Colors.white,
-        scrolledUnderElevation: 0,
-        centerTitle: true,
-      ),
       body: Column(
         children: [
+          CustomHeader(title: 'Minha Lista'),
+          const SizedBox(height: AppConstants.gap),
+          const BudgetCard(),
+          const SizedBox(height: AppConstants.gap),
           const SearchBarWidget(),
+          const SizedBox(height: AppConstants.gap),
           Expanded(
             child: Consumer<ShoppingListProvider>(
               builder: (context, provider, child) {
@@ -63,6 +139,11 @@ class HomeScreen extends StatelessWidget {
                       .toList();
 
                   if (catProducts.isNotEmpty) {
+                    // Ordenar: checkbox desmarcado primeiro
+                    catProducts.sort((a, b) {
+                      if (a.isChecked == b.isChecked) return 0;
+                      return a.isChecked ? 1 : -1;
+                    });
                     flattenedItems.add(category);
                     flattenedItems.addAll(catProducts);
                   }
@@ -80,6 +161,11 @@ class HomeScreen extends StatelessWidget {
                     .toList();
 
                 if (others.isNotEmpty) {
+                  // Ordenar: checkbox desmarcado primeiro
+                  others.sort((a, b) {
+                    if (a.isChecked == b.isChecked) return 0;
+                    return a.isChecked ? 1 : -1;
+                  });
                   flattenedItems.add('Outros');
                   flattenedItems.addAll(others);
                 }
@@ -140,117 +226,6 @@ class HomeScreen extends StatelessWidget {
               },
             ),
           ),
-          Consumer<ShoppingListProvider>(
-            builder: (context, provider, child) {
-              return Container(
-                padding: const EdgeInsets.all(16),
-                child: Card(
-                  elevation: 2,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  color: Colors.white,
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  InkWell(
-                                    onTap: () =>
-                                        _showBudgetDialog(context, provider),
-                                    borderRadius: BorderRadius.circular(12),
-                                    child: Container(
-                                      padding: const EdgeInsets.all(6),
-                                      decoration: BoxDecoration(
-                                        color: Theme.of(context).primaryColor
-                                            .withAlpha(
-                                              (0.1 * 255).toInt(),
-                                            ), // 10% de opacidade
-                                        borderRadius: BorderRadius.circular(12),
-                                      ),
-                                      child: Icon(
-                                        Icons.calculate_outlined,
-                                        color: Theme.of(context).primaryColor,
-                                        size: 24,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    'Orçamento',
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.bold,
-                                      color: Colors.blueGrey[700],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                currencyFormat.format(provider.budget),
-                                style: const TextStyle(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                'Disponível: ${currencyFormat.format(provider.availableBudget)}',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  color: provider.availableBudget < 0
-                                      ? Colors.red
-                                      : Colors.green[700],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            Text(
-                              'Planejado: ${currencyFormat.format(provider.plannedTotalPrice)}',
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: Colors.grey[600],
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            AnimatedSwitcher(
-                              duration: const Duration(milliseconds: 400),
-                              transitionBuilder: (child, animation) =>
-                                  ScaleTransition(
-                                    scale: animation,
-                                    child: child,
-                                  ),
-                              child: Text(
-                                'Total: ${currencyFormat.format(provider.totalPrice)}',
-                                key: ValueKey(provider.totalPrice),
-                                style: TextStyle(
-                                  fontSize: 22,
-                                  fontWeight: FontWeight.bold,
-                                  color: Theme.of(context).primaryColor,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
         ],
       ),
     );
@@ -270,74 +245,6 @@ class HomeScreen extends StatelessWidget {
         ),
       ),
     );
-  }
-
-  void _showBudgetDialog(BuildContext context, ShoppingListProvider provider) {
-    final controller = TextEditingController(
-      text: provider.budget.toStringAsFixed(2).replaceAll('.', ','),
-    );
-    final focusNode = FocusNode();
-
-    void onPriceChanged() {
-      String text = controller.text;
-      if (focusNode.hasFocus && text.isEmpty) return;
-      String digits = text.replaceAll(RegExp(r'[^0-9]'), '');
-      if (digits.isEmpty) digits = '0';
-      double value = int.parse(digits) / 100;
-      String newText = value.toStringAsFixed(2).replaceAll('.', ',');
-      if (newText != text) {
-        controller.value = TextEditingValue(
-          text: newText,
-          selection: TextSelection.collapsed(offset: newText.length),
-        );
-      }
-    }
-
-    controller.addListener(onPriceChanged);
-
-    focusNode.addListener(() {
-      if (focusNode.hasFocus && controller.text == '0,00') {
-        controller.clear();
-      } else if (!focusNode.hasFocus && controller.text.isEmpty) {
-        controller.text = '0,00';
-      }
-    });
-
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Definir Orçamento'),
-        content: TextField(
-          controller: controller,
-          focusNode: focusNode,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            labelText: 'Valor disponível (R\$)',
-            hintText: '0,00',
-          ),
-          autofocus: true,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('CANCELAR'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              final text = controller.text.replaceAll(',', '.');
-              final val = double.tryParse(text) ?? 0.0;
-              provider.setBudget(val);
-              Navigator.pop(context);
-            },
-            child: const Text('SALVAR'),
-          ),
-        ],
-      ),
-    ).then((_) {
-      controller.removeListener(onPriceChanged);
-      focusNode.dispose();
-      controller.dispose();
-    });
   }
 
   void _showFinalizeDialog(

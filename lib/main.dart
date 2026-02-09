@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'providers/shopping_list_provider.dart';
-import 'screens/home_screen.dart';
+import 'providers/qr_code_provider.dart';
+import 'providers/toast_provider.dart';
+import 'screens/main_screen.dart';
+import 'widgets/custom_toast.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -17,6 +20,8 @@ class MyApp extends StatelessWidget {
     return MultiProvider(
       providers: [
         ChangeNotifierProvider(create: (_) => ShoppingListProvider()),
+        ChangeNotifierProvider(create: (_) => QrCodeProvider()),
+        ChangeNotifierProvider(create: (_) => ToastProvider()),
       ],
       child: MaterialApp(
         title: 'LTA Shopping List App',
@@ -37,7 +42,8 @@ class MyApp extends StatelessWidget {
             fillColor: Colors.grey.shade100,
           ),
         ),
-        home: const HomeScreen(),
+        home: const MainScreen(),
+        builder: (context, child) => GlobalToastOverlay(child: child!),
       ),
     );
   }

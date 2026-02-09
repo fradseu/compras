@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 import '../models/product.dart';
 import '../providers/shopping_list_provider.dart';
+import '../utils/app_constants.dart';
 
 class ProductCard extends StatefulWidget {
   final Product product;
@@ -184,10 +185,30 @@ class _ProductCardState extends State<ProductCard> {
     final provider = Provider.of<ShoppingListProvider>(context, listen: false);
     final total = widget.product.unitPrice * widget.product.purchasedQuantity;
 
-    return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+    // Warning color: if checked AND desired != purchased
+    Color? cardColor;
+    if (widget.product.isChecked) {
+      if (widget.product.desiredQuantity == widget.product.purchasedQuantity) {
+        cardColor = AppConstants.cardCheckedSuccess;
+      } else {
+        cardColor = AppConstants.cardCheckedWarning;
+      }
+    }
+
+    return Container(
+      margin: const EdgeInsets.symmetric(
+        horizontal: AppConstants.edgePadding,
+        vertical: 4,
+      ),
+      decoration: BoxDecoration(
+        color: cardColor ?? Colors.white,
+        borderRadius: BorderRadius.circular(
+          12,
+        ), // Mantendo 12 para itens da lista
+        boxShadow: AppConstants.cardShadow,
+      ),
       child: Padding(
-        padding: const EdgeInsets.all(12.0),
+        padding: const EdgeInsets.all(AppConstants.cardPadding),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

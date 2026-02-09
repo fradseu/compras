@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/product.dart' as model;
 import '../providers/shopping_list_provider.dart';
+import '../providers/toast_provider.dart';
+import '../utils/app_constants.dart';
 
 class SearchBarWidget extends StatefulWidget {
   const SearchBarWidget({super.key});
@@ -36,7 +38,10 @@ class _SearchBarWidgetState extends State<SearchBarWidget> {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.all(16.0),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppConstants.edgePadding,
+        vertical: 6, // Espaço para a sombra não ser cortada
+      ),
       child: Autocomplete<model.Product>(
         optionsBuilder: (TextEditingValue textEditingValue) {
           final inputText = textEditingValue.text.trim();
@@ -71,41 +76,48 @@ class _SearchBarWidgetState extends State<SearchBarWidget> {
               _internalController = textEditingController;
               _currentFocusNode = focusNode;
 
-              return TextField(
-                controller: textEditingController,
-                focusNode: focusNode,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: InputDecoration(
-                  hintText: 'Buscar ou adicionar item...',
-                  prefixIcon: const Icon(Icons.search),
-                  filled: true,
-                  fillColor: Colors.white,
-                  contentPadding: const EdgeInsets.symmetric(
-                    vertical: 14,
-                    horizontal: 12,
-                  ),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide.none,
-                  ),
-                  suffixIcon: textEditingController.text.isNotEmpty
-                      ? IconButton(
-                          icon: const Icon(Icons.clear, size: 20),
-                          onPressed: () {
-                            textEditingController.clear();
-                            setState(() {});
-                          },
-                        )
-                      : null,
+              return Container(
+                clipBehavior: Clip
+                    .antiAlias, // Garante que o TextField não cubra os cantos
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: AppConstants.cardBorderRadius,
+                  boxShadow: AppConstants.cardShadow,
                 ),
-                onChanged: (value) => setState(() {}),
-                onSubmitted: (value) {
-                  if (value.trim().isNotEmpty) {
-                    _handleSelection(
-                      model.Product(name: value.trim(), unitPrice: 0.0),
-                    );
-                  }
-                },
+                child: TextField(
+                  controller: textEditingController,
+                  focusNode: focusNode,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: InputDecoration(
+                    hintText: 'Buscar ou adicionar item...',
+                    prefixIcon: const Icon(Icons.search),
+                    filled: true,
+                    fillColor: Colors.white,
+                    contentPadding: const EdgeInsets.symmetric(
+                      vertical:
+                          12, // Aproximado ao cardPadding para alinhar texto
+                      horizontal: AppConstants.cardPadding,
+                    ),
+                    border: InputBorder.none,
+                    suffixIcon: textEditingController.text.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(Icons.clear, size: 20),
+                            onPressed: () {
+                              textEditingController.clear();
+                              setState(() {});
+                            },
+                          )
+                        : null,
+                  ),
+                  onChanged: (value) => setState(() {}),
+                  onSubmitted: (value) {
+                    if (value.trim().isNotEmpty) {
+                      _handleSelection(
+                        model.Product(name: value.trim(), unitPrice: 0.0),
+                      );
+                    }
+                  },
+                ),
               );
             },
         optionsViewBuilder: (context, onSelected, options) {
@@ -115,13 +127,13 @@ class _SearchBarWidgetState extends State<SearchBarWidget> {
             alignment: Alignment.topLeft,
             child: Material(
               elevation: 8,
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: AppConstants.cardBorderRadius,
               clipBehavior: Clip.antiAlias,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(
-                  maxHeight: 300,
-                  maxWidth: 340,
-                ),
+              child: Container(
+                width:
+                    MediaQuery.of(context).size.width -
+                    (AppConstants.edgePadding * 2),
+                constraints: const BoxConstraints(maxHeight: 300),
                 child: ListView.builder(
                   padding: EdgeInsets.zero,
                   shrinkWrap: true,
@@ -159,10 +171,6 @@ class _SearchBarWidgetState extends State<SearchBarWidget> {
   }
 
   void _handleSelection(model.Product product) async {
-    final ScaffoldMessengerState scaffoldMessenger = ScaffoldMessenger.of(
-      context,
-    );
-
     if (product.id == null) {
       // Novo item: adiciona na master e depois na lista de compras
       final newId = await provider.saveToCatalogAndGetId(product);
@@ -174,15 +182,13 @@ class _SearchBarWidgetState extends State<SearchBarWidget> {
     }
 
     // Feedback visual
-    scaffoldMessenger.hideCurrentSnackBar();
-    scaffoldMessenger.showSnackBar(
-      SnackBar(
-        content: Text('${product.name} adicionado!'),
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 1),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      ),
-    );
+    if (mounted) {
+      final isNew = product.id == null;
+      final message = isNew
+          ? 'Item cadastrado e adicionado com sucesso: ${product.name}'
+          : '${product.name} adicionado com sucesso!';
+      context.read<ToastProvider>().success(message);
+    }
 
     // Limpar campo e desfocar
     WidgetsBinding.instance.addPostFrameCallback((_) {

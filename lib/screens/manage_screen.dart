@@ -4,7 +4,7 @@ import 'package:provider/provider.dart';
 import '../providers/shopping_list_provider.dart';
 import '../models/product.dart' as model;
 import '../models/category.dart' as model_cat;
-import '../widgets/main_drawer.dart';
+import '../widgets/custom_header.dart';
 
 class ManageScreen extends StatelessWidget {
   final int initialIndex;
@@ -16,87 +16,179 @@ class ManageScreen extends StatelessWidget {
       length: 2,
       initialIndex: initialIndex,
       child: Scaffold(
-        drawer: const MainDrawer(),
-        appBar: AppBar(
-          title: const Text('Gerenciar'),
-          bottom: const TabBar(
-            tabs: [
-              Tab(icon: Icon(Icons.list), text: 'Produtos'),
-              Tab(icon: Icon(Icons.category), text: 'Categorias'),
-            ],
-          ),
-        ),
-        body: const TabBarView(
-          children: [_ProductManagementTab(), _CategoryManagementTab()],
+        body: Column(
+          children: [
+            const CustomHeader(title: 'Gerenciar'),
+            const TabBar(
+              tabs: [
+                Tab(icon: Icon(Icons.list), text: 'Produtos'),
+                Tab(icon: Icon(Icons.category), text: 'Categorias'),
+              ],
+              labelColor: Color(0xFF6750A4),
+              indicatorColor: Color(0xFF6750A4),
+            ),
+            const Expanded(
+              child: TabBarView(
+                children: [
+                  ProductManagementScreen(),
+                  CategoryManagementScreen(),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-// ---------------- Product Management Tab ----------------
-class _ProductManagementTab extends StatelessWidget {
-  const _ProductManagementTab();
+// ---------------- Product Management Screen ----------------
+class ProductManagementScreen extends StatelessWidget {
+  const ProductManagementScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
     final provider = Provider.of<ShoppingListProvider>(context);
 
-    return Scaffold(
-      body: ListView.builder(
-        itemCount: provider.catalogProducts.length,
-        itemBuilder: (context, index) {
-          final product = provider.catalogProducts[index];
-          final category = provider.categories.firstWhere(
-            (c) => c.id == product.categoryId,
-            orElse: () => model_cat.Category(
-              id: 'uncategorized',
-              name: 'Sem Categoria',
-              colorValue: 0xFFCCCCCC,
-            ),
-          );
+    // Group products by category
+    final List<dynamic> groupedItems = [];
 
-          return ListTile(
-            leading: CircleAvatar(backgroundColor: category.color, radius: 12),
-            title: Text(product.name),
-            subtitle: Text(
-              'Preço: R\$${product.unitPrice.toStringAsFixed(2)} | Desejada: ${product.desiredQuantity} | Comprada: ${product.purchasedQuantity}',
+    for (var category in provider.categories) {
+      final catProducts = provider.catalogProducts
+          .where((p) => p.categoryId == category.id)
+          .toList();
+
+      if (catProducts.isNotEmpty) {
+        groupedItems.add(category);
+        groupedItems.addAll(catProducts);
+      }
+    }
+
+    // Add uncategorized products
+    final uncategorized = provider.catalogProducts
+        .where(
+          (p) =>
+              p.categoryId == null ||
+              !provider.categories.any((c) => c.id == p.categoryId),
+        )
+        .toList();
+
+    if (uncategorized.isNotEmpty) {
+      groupedItems.add('Sem grupo');
+      groupedItems.addAll(uncategorized);
+    }
+
+    return Scaffold(
+      backgroundColor: Colors.white,
+      body: Column(
+        children: [
+          // If used inside ManageScreen (tabs), we don't want a double header.
+          // But MainScreen uses it directly.
+          if (ModalRoute.of(context)?.settings.name != 'ManageScreen')
+            const CustomHeader(title: 'Produtos'),
+          Expanded(
+            child: ListView.builder(
+              padding: const EdgeInsets.only(bottom: 100),
+              itemCount: groupedItems.length,
+              itemBuilder: (context, index) {
+                final item = groupedItems[index];
+
+                if (item is model_cat.Category) {
+                  return Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
+                    color: item.color.withValues(alpha: 0.1),
+                    child: Text(
+                      item.name,
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: item.color,
+                        fontSize: 16,
+                      ),
+                    ),
+                  );
+                }
+
+                if (item is String) {
+                  return Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
+                    color: Colors.grey.withValues(alpha: 0.1),
+                    child: Text(
+                      item,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: Colors.grey,
+                        fontSize: 16,
+                      ),
+                    ),
+                  );
+                }
+
+                if (item is model.Product) {
+                  final product = item;
+                  final category = provider.categories.firstWhere(
+                    (c) => c.id == product.categoryId,
+                    orElse: () => model_cat.Category(
+                      id: 'uncategorized',
+                      name: 'Sem Categoria',
+                      colorValue: 0xFFCCCCCC,
+                    ),
+                  );
+
+                  return ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: category.color,
+                      radius: 12,
+                    ),
+                    title: Text(product.name),
+                    subtitle: Text(
+                      'Preço: R\$${product.unitPrice.toStringAsFixed(2)} | Qtd: ${product.desiredQuantity}',
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          icon: const Icon(
+                            Icons.edit,
+                            color: Color(0xFF6750A4),
+                          ),
+                          onPressed: () =>
+                              showAddDialog(context, product: product),
+                        ),
+                        IconButton(
+                          icon: const Icon(
+                            Icons.delete,
+                            color: Colors.redAccent,
+                          ),
+                          onPressed: () async {
+                            if (product.id != null) {
+                              await provider.deleteFromCatalog(product.id!);
+                            }
+                          },
+                        ),
+                      ],
+                    ),
+                  );
+                }
+
+                return const SizedBox.shrink();
+              },
             ),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IconButton(
-                  icon: const Icon(Icons.edit),
-                  onPressed: () =>
-                      _showProductDialog(context, provider, product: product),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.delete),
-                  onPressed: () async {
-                    if (product.id != null) {
-                      await provider.deleteFromCatalog(product.id!);
-                    }
-                  },
-                ),
-              ],
-            ),
-          );
-        },
+          ),
+        ],
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () => _showProductDialog(context, provider),
-        tooltip: 'Adicionar Produto',
-        child: const Icon(Icons.add),
-      ),
-      floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
     );
   }
 
-  void _showProductDialog(
-    BuildContext context,
-    ShoppingListProvider provider, {
-    model.Product? product,
-  }) {
+  void showAddDialog(BuildContext context, {model.Product? product}) {
+    final provider = Provider.of<ShoppingListProvider>(context, listen: false);
     final isNew = product == null;
     final nameController = TextEditingController(text: product?.name ?? '');
     final initialPriceNum = product?.unitPrice ?? 0.0;
@@ -142,6 +234,9 @@ class _ProductManagementTab extends StatelessWidget {
       context: context,
       builder: (context) {
         return AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+          ),
           title: Text(isNew ? 'Novo Produto' : 'Editar Produto'),
           content: SingleChildScrollView(
             child: Column(
@@ -236,7 +331,7 @@ class _ProductManagementTab extends StatelessWidget {
               },
               child: const Text('Cancelar'),
             ),
-            ElevatedButton(
+            FilledButton(
               onPressed: () async {
                 final priceText = priceController.text.replaceAll(',', '.');
                 final newProduct = model.Product(
@@ -254,6 +349,9 @@ class _ProductManagementTab extends StatelessWidget {
                 priceFocusNode.dispose();
                 if (context.mounted) Navigator.pop(context);
               },
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFF6750A4),
+              ),
               child: const Text('Salvar'),
             ),
           ],
@@ -263,62 +361,58 @@ class _ProductManagementTab extends StatelessWidget {
   }
 }
 
-// ---------------- Category Management Tab ----------------
-class _CategoryManagementTab extends StatelessWidget {
-  const _CategoryManagementTab();
+// ---------------- Category Management Screen ----------------
+class CategoryManagementScreen extends StatelessWidget {
+  const CategoryManagementScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
     final provider = Provider.of<ShoppingListProvider>(context);
 
     return Scaffold(
-      body: ListView.builder(
-        itemCount: provider.categories.length,
-        itemBuilder: (context, index) {
-          final category = provider.categories[index];
-          return ListTile(
-            leading: CircleAvatar(backgroundColor: category.color),
-            title: Text(category.name),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IconButton(
-                  icon: const Icon(Icons.edit),
-                  onPressed: () => _showCategoryDialog(
-                    context,
-                    provider,
-                    category: category,
+      backgroundColor: Colors.white,
+      body: Column(
+        children: [
+          if (ModalRoute.of(context)?.settings.name != 'ManageScreen')
+            const CustomHeader(title: 'Categorias'),
+          Expanded(
+            child: ListView.builder(
+              padding: const EdgeInsets.only(bottom: 100),
+              itemCount: provider.categories.length,
+              itemBuilder: (context, index) {
+                final category = provider.categories[index];
+                return ListTile(
+                  leading: CircleAvatar(backgroundColor: category.color),
+                  title: Text(category.name),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        icon: const Icon(Icons.edit, color: Color(0xFF6750A4)),
+                        onPressed: () =>
+                            showAddDialog(context, category: category),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.delete, color: Colors.redAccent),
+                        onPressed: () async {
+                          await provider.deleteCategory(category.id);
+                        },
+                      ),
+                    ],
                   ),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.delete),
-                  onPressed: () async {
-                    await provider.deleteCategory(category.id);
-                  },
-                ),
-              ],
+                );
+              },
             ),
-          );
-        },
+          ),
+        ],
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () => _showCategoryDialog(context, provider),
-        child: const Icon(Icons.add),
-        tooltip: 'Adicionar Categoria',
-      ),
-      floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
     );
   }
 
-  void _showCategoryDialog(
-    BuildContext context,
-    ShoppingListProvider provider, {
-    model_cat.Category? category,
-  }) {
+  void showAddDialog(BuildContext context, {model_cat.Category? category}) {
+    final provider = Provider.of<ShoppingListProvider>(context, listen: false);
     final isNew = category == null;
     final nameController = TextEditingController(text: category?.name ?? '');
-
-    // Lista de cores sugeridas (10 cores)
     final List<Color> colorOptions = [
       Colors.red,
       Colors.pink,
@@ -331,8 +425,6 @@ class _CategoryManagementTab extends StatelessWidget {
       Colors.orange,
       Colors.brown,
     ];
-
-    // Cor inicial selecionada
     Color selectedColor = category?.color ?? Colors.green;
 
     showDialog(
@@ -341,6 +433,9 @@ class _CategoryManagementTab extends StatelessWidget {
         return StatefulBuilder(
           builder: (context, setState) {
             return AlertDialog(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(24),
+              ),
               title: Text(isNew ? 'Nova Categoria' : 'Editar Categoria'),
               content: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -348,6 +443,7 @@ class _CategoryManagementTab extends StatelessWidget {
                   TextField(
                     controller: nameController,
                     decoration: const InputDecoration(labelText: 'Nome'),
+                    textCapitalization: TextCapitalization.sentences,
                   ),
                   const SizedBox(height: 16),
                   const Align(
@@ -357,19 +453,15 @@ class _CategoryManagementTab extends StatelessWidget {
                       style: TextStyle(fontWeight: FontWeight.bold),
                     ),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 12),
                   Wrap(
                     spacing: 12,
                     runSpacing: 12,
                     alignment: WrapAlignment.center,
                     children: colorOptions.map((color) {
-                      final isSelected = color == selectedColor;
+                      final isSelected = color.value == selectedColor.value;
                       return GestureDetector(
-                        onTap: () {
-                          setState(() {
-                            selectedColor = color;
-                          });
-                        },
+                        onTap: () => setState(() => selectedColor = color),
                         child: Container(
                           width: 40,
                           height: 40,
@@ -377,9 +469,16 @@ class _CategoryManagementTab extends StatelessWidget {
                             color: color,
                             shape: BoxShape.circle,
                             border: isSelected
-                                ? Border.all(color: Colors.black, width: 2)
-                                : null,
+                                ? Border.all(color: Colors.black45, width: 3)
+                                : Border.all(color: Colors.black12),
                           ),
+                          child: isSelected
+                              ? const Icon(
+                                  Icons.check,
+                                  color: Colors.white,
+                                  size: 20,
+                                )
+                              : null,
                         ),
                       );
                     }).toList(),
@@ -391,24 +490,27 @@ class _CategoryManagementTab extends StatelessWidget {
                   onPressed: () => Navigator.pop(context),
                   child: const Text('Cancelar'),
                 ),
-                ElevatedButton(
+                FilledButton(
                   onPressed: () async {
-                    final colorValue = selectedColor.value;
                     if (isNew) {
                       await provider.addCategory(
                         nameController.text,
-                        colorValue,
+                        selectedColor.toARGB32(),
                       );
                     } else {
-                      final updated = model_cat.Category(
-                        id: category.id,
-                        name: nameController.text,
-                        colorValue: colorValue,
+                      await provider.updateCategory(
+                        model_cat.Category(
+                          id: category.id,
+                          name: nameController.text,
+                          colorValue: selectedColor.toARGB32(),
+                        ),
                       );
-                      await provider.updateCategory(updated);
                     }
                     if (context.mounted) Navigator.pop(context);
                   },
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF6750A4),
+                  ),
                   child: const Text('Salvar'),
                 ),
               ],
